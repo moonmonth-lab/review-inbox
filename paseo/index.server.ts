@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { paseoReviewer } from './server/agent'
-import { modelResolver, offeredModels } from './server/models'
+import { claudeLaunch, modelResolver, offeredModels } from './server/models'
 import { gh, ghEnv, git, gitOut } from './server/gh'
 import { claudeAsk } from './server/ask'
 import { createAnnouncer, type Notice } from './server/notify'
@@ -11,6 +11,7 @@ import { actionsPath, languageOf, loadActions, loadAuto, loadHidden, loadInbox, 
 import { createDirect } from './server/direct'
 import { createNotes } from './server/notes'
 import { createPlaces } from './server/places'
+import { createReviewSpace, realDeps } from './server/reviewspace'
 import { createThreads } from './server/threads'
 import { autoSettings, createAutoReview } from './server/review'
 import { findSkill, listSkills } from './server/skills'
@@ -26,7 +27,7 @@ import { autoStates, inboxFacts, startedToday } from './shared/autoreview'
 import { MESSAGES } from './shared/i18n'
 import { parseActions } from './shared/actions'
 import { searchGroups } from './shared/searches'
-import { autoCheckRpc, autoRpc, autoSetupRpc, buttonsRpc, directRpc, hideRpc, inboxRpc, noteRpc, permissionRpc, placesRpc, refreshRpc, seenRpc, settingsAnswerRpc, settingsWantSub, skillsRpc, threadRpc, accountsRpc, orgsRpc } from './shared/rpc'
+import { autoCheckRpc, autoRpc, autoSetupRpc, buttonsRpc, directRpc, hideRpc, inboxRpc, noteRpc, permissionRpc, placesRpc, refreshRpc, reviewStartRpc, seenRpc, settingsAnswerRpc, settingsWantSub, skillsRpc, threadRpc, accountsRpc, orgsRpc } from './shared/rpc'
 import { repoFolders } from './shared/sessions'
 import { DEFAULT_CONFIG, type InboxConfig, inboxSettings } from './shared/settings'
 import { learnedStyle } from './shared/style'
@@ -159,6 +160,10 @@ export default function contribute(server: PluginServerContext) {
   // A workspace is matched to its repository by its git remotes, read on the daemon machine where its folder is.
   const places = createPlaces({ git: gitOut, home: homedir() })
   server.handle(placesRpc, async ({ dirs }) => ({ places: await places(dirs) }))
+  // A review button that opens a workspace: the one place a review's workspace and coordinator are made, for the folders repoPaths names or the
+  // workspaces' remotes show.
+  const reviewSpace = createReviewSpace(realDeps({ config, places, launch: claudeLaunch }))
+  server.handle(reviewStartRpc, async (input, { paseo }) => (keep(paseo), reviewSpace(paseo, input)))
   server.handle(skillsRpc, async () => ({ skills: await listSkills() }))
   // shortcut: gh exits non-zero when any of its accounts fails, which lists none here and leaves the account as a text field; read stdout too if that shows.
   // A suggestion only: an account that cannot list its organizations suggests none.

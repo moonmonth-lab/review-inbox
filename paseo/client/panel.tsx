@@ -14,7 +14,7 @@ import { UNDO_MS } from '../shared/activity'
 import { GH_MISSING } from '../shared/fetch'
 import { ageColor, detailsText, hasRequest, isUnchangedRerequest, itemKey, mutedLast, parseReviewSkills, type PendingReview, reviewPrompt, reviewPrompts, waitingDays } from '../shared/inbox'
 import { type AgentAt, agentIn, isRepoAt, placeFor, shortPath, type Workspace, workspacesOn } from '../shared/link'
-import type { InboxView } from '../shared/rpc'
+import type { InboxView, ReviewStartIn } from '../shared/rpc'
 import { inboxSettings } from '../shared/settings'
 import { DISPLAY_PARTS, parseHidden, plainLine, toggled, type DisplayPart } from '../shared/display'
 import { atLeast, byTurn, checkLine, issueHide, issueHideKey, nextTask, nextText, nextTone, prChips, prHide, prHideKey, REFERENCE_DAYS, reviewerLines, ruleLines, SORTS, sortCards, sortOf, type Task, taskOf, taskPrompts, type Tone as FactTone, type Turn, workWhere } from '../shared/tabs'
@@ -27,6 +27,7 @@ import { useAuto, useAutoCheck, useAutoSetup, useButtons, useDirect, useHide, us
 import { useMessages } from './messages'
 import { Appear, BASE, Chevron, Collapse, Flash, Press, Pulse } from './motion'
 import { Menu } from './menu'
+import { useStartReview } from './start'
 import { type Models, useModelChoices } from './models'
 import { AUTO, isAuto, isClaude, pickAuto } from '../shared/models'
 
@@ -518,6 +519,8 @@ function Inbox({ theme, layout, state, setState, desk, search: field, openSettin
   // Grant all asks first, over the requests listed when it was pressed.
   const [granting, setGranting] = useState<PermissionRequest[]>()
   const focused = useFillTo()
+  // The buttons that open a review workspace instead of filling a prompt: one hook, so one place the app asks the server to make it.
+  const workspaceReview = useStartReview()
   const models = useModelChoices()
   // The card whose note is being written, one at a time as in the drawer.
   const [editing, setEditing] = useState('')
@@ -587,6 +590,8 @@ function Inbox({ theme, layout, state, setState, desk, search: field, openSettin
   const sorted = <T extends object>(cards: T[]) => mutedLast(sortCards(cards, order), view.unchanged)
   // The review skills, which every Review with Claude names.
   const skill = settings.status === 'ready' ? parseReviewSkills(settings.values.skills) : ''
+  // Review with Claude opens a workspace on the PR, where the setting says so and the app can open one; else it fills the prompt as before.
+  const opensWorkspace = settings.status === 'ready' && settings.values.reviewOpens === 'workspace' && workspaceReview.available
   // My buttons from actions.json; until they are read, and when they cannot be, the built-in ones.
   const own: Actions = buttons.data?.actions ?? { buttons: [], groups: [], errors: [] }
   // My pending review on a request, which Review with Claude then refines rather than starting another.
@@ -601,14 +606,21 @@ function Inbox({ theme, layout, state, setState, desk, search: field, openSettin
     return { key, label: isAdded ? `${label} · ${m.card.added}` : label, onPress: () => (isAdded ? undefined : focused.fill(add)) }
   }
   // A card's Actions: a menu of the buttons of its kind, each filling its request for this card. None of its kind, no Actions.
-  const actionsButton = (key: string, scope: ButtonScope, vars: Vars) => {
-    const buttons = cardButtons(m, own, scope)
+  // A review request's button that says opens workspace asks the server for a workspace on the PR whose coordinator gets the request; it is
+  // not offered where the app cannot open one. Every other button fills the agent on screen.
+  const reviewIn = (item: InboxItem, prompt: string): ReviewStartIn => ({ repo: item.repo, number: item.number, url: item.url, head: item.headSha, prompt })
+  const opensItem = (item: InboxItem, b: { id: string; name: string; prompt: string }, vars: Vars) => {
+    const busy = workspaceReview.busy(item.repo, item.number)
+    return { key: b.id, label: busy ? `${b.name}…` : b.name, onPress: () => (busy ? undefined : workspaceReview.start(reviewIn(item, fillTemplate(b.prompt, vars)))) }
+  }
+  const actionsButton = (key: string, scope: ButtonScope, vars: Vars, review?: InboxItem) => {
+    const buttons = cardButtons(m, own, scope).filter(b => b.opens !== 'workspace' || (review !== undefined && workspaceReview.available))
     if (buttons.length === 0) return null
     const id = `more:${key}`
     return (
       <Menu c={c} compact={layout.compact} title={m.buttons.more} open={menu === id} onClose={closeMenu}
         trigger={<Button s={s} label={m.buttons.more} expanded={menu === id} onPress={() => setMenu(menu === id ? '' : id)} />}
-        items={buttons.map(b => fillItem(b.id, b.name, d => buttonPrompts(d, [{ prompt: b.prompt, vars }]), d => d.includes(fillTemplate(b.prompt, vars))))} />
+        items={buttons.map(b => (b.opens === 'workspace' && review !== undefined ? opensItem(review, b, vars) : fillItem(b.id, b.name, d => buttonPrompts(d, [{ prompt: b.prompt, vars }]), d => d.includes(fillTemplate(b.prompt, vars)))))} />
     )
   }
   // All actions: Review with Claude and each review button for every ready request at once, in the order shown; drafts and cards put away are
@@ -720,11 +732,16 @@ function Inbox({ theme, layout, state, setState, desk, search: field, openSettin
           {auto?.findings?.map((f, n) => <Text key={n} style={s.details} numberOfLines={1}>{f}</Text>)}
           <View style={s.buttons}><View style={s.buttonGroup}>
             {/* With my pending review on the PR, the request works on that review rather than starting one. */}
-            <FillButton s={s} main label={offer.refine ? m.auto.refine : m.card.review} add={d => reviewPrompt(d, item, m, pendingOf(item), skill)} has={d => hasRequest(d, item.url)} />
+            {opensWorkspace && !offer.refine && pendingOf(item) === undefined ? (
+              <Button s={s} main label={workspaceReview.busy(item.repo, item.number) ? `${m.card.review}…` : m.card.review}
+                onPress={() => (workspaceReview.busy(item.repo, item.number) ? undefined : workspaceReview.start(reviewIn(item, reviewPrompt('', item, m, undefined, skill).trimEnd())))} />
+            ) : (
+              <FillButton s={s} main label={offer.refine ? m.auto.refine : m.card.review} add={d => reviewPrompt(d, item, m, pendingOf(item), skill)} has={d => hasRequest(d, item.url)} />
+            )}
             {pendingOf(item) !== undefined ? <Button s={s} label={m.auto.open} onPress={() => void openExternalUrl(`${item.url}/files`)} /> : null}
             {noteButtons(noteKey)}
             <Button s={s} label={m.card.hide} onPress={() => hide.mutate({ key: itemKey(item), value: item.headSha })} />
-            {actionsButton(key, 'review', { ...reviewVars(item), RepoPath: pathOf(item.repo) })}
+            {actionsButton(key, 'review', { ...reviewVars(item), RepoPath: pathOf(item.repo) }, item)}
           </View></View>
           {noteEditor(noteKey)}
           <WriteRow s={s} c={c} card={{ key, repo: item.repo, number: item.number, title: item.title, sha: item.headSha }} offer={{ ...offer, actions: [...offer.actions, ...(directOn ? directOffer(item, done) : [])] }} login={view.login} allTools={allTools} />

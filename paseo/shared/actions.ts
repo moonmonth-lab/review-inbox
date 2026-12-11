@@ -38,7 +38,8 @@ export function fillTemplate(prompt: string, vars: Vars): string {
   return prompt.replace(TEMPLATE, (_, name: string) => (isVariable(name) ? (vars[name] ?? '') : ''))
 }
 
-// Prompts reach Claude only through the prompt field: nothing here runs a command.
+// Prompts reach Claude through a prompt field, or, for a button that says opens workspace, in the first request of the coordinator of a new
+// review workspace: nothing here runs a command.
 export const BUILT_IN: { id: keyof Messages['buttons']['builtIn']; scope: ButtonScope }[] = [
   { id: 'summarize-risks', scope: 'review' },
   { id: 'explain-diff', scope: 'review' },
@@ -70,14 +71,14 @@ export function parseActions(text: string | undefined): Actions {
   const errors: ButtonError[] = []
   buttonEntries.forEach((entry, i) => {
     const at = typeof entry?.id === 'string' && entry.id ? entry.id : `#${i + 1}`
-    const { id, name, scope, prompt, hidden } = entry ?? {}
+    const { id, name, scope, prompt, hidden, opens } = entry ?? {}
     if (typeof id !== 'string' || !id) return errors.push({ at, reason: 'fields' })
     if (!SCOPES.includes(scope as ButtonScope)) return errors.push({ at, reason: 'scope', detail: String(scope) })
     if (hidden === true) return buttons.push({ id, name: '', scope: scope as ButtonScope, prompt: '', hidden: true })
     if (typeof name !== 'string' || !name || typeof prompt !== 'string' || !prompt) return errors.push({ at, reason: 'fields' })
     const unknown = unknownVariables(prompt)
     if (unknown.length > 0) return errors.push({ at, reason: 'variables', detail: unknown.join(', ') })
-    buttons.push({ id, name, scope: scope as ButtonScope, prompt })
+    buttons.push({ id, name, scope: scope as ButtonScope, prompt, ...(opens === 'workspace' ? { opens } : {}) })
   })
   groupEntries.forEach((entry, i) => {
     const at = typeof entry?.id === 'string' && entry.id ? entry.id : `groups #${i + 1}`

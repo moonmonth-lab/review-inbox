@@ -26,7 +26,7 @@ export const readComposers = (read: PluginClientContext['composers']) => void (c
 
 // How the panel, the screen and the settings screen show an agent they opened, and the folder used when a request names none: the
 // panel's own workspace. Left out, on a host with no navigation, a request with no agent to take it says to open one.
-export type Opener = { show: (agentId: string) => void; folder?: string }
+export type Opener = { show: (agentId: string) => void; showWorkspace: (workspaceId: string) => void; folder?: string }
 export const OpenerContext = createContext<Opener | undefined>(undefined)
 
 // Where a surface with no opener, as the settings screen, sends a request no agent can take: the inbox's screen, which opens one for it.
@@ -34,7 +34,7 @@ export const RelayContext = createContext<((text: string) => void) | undefined>(
 
 // The opener for a surface: the agent opened for a request is shown, and with no folder of its own it opens in `folder`, else home.
 export const useOpener = (navigation: PluginSurfaceProps['navigation'], folder?: string) =>
-  useMemo(() => (navigation ? { show: (agentId: string) => navigation.openAgent({ agentId }), ...(folder ? { folder } : {}) } : undefined), [navigation, folder])
+  useMemo(() => (navigation ? { show: (agentId: string) => navigation.openAgent({ agentId }), showWorkspace: (workspaceId: string) => navigation.openWorkspace({ workspaceId }), ...(folder ? { folder } : {}) } : undefined), [navigation, folder])
 
 // A new agent's composer shows up a moment after it is created.
 const WAIT_MS = 200

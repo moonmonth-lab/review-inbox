@@ -1,5 +1,7 @@
 import type { PluginHandlerContext } from '@getpaseo/plugin/server'
-import { type ModelChoice, modelChoices, type ProviderModel, resolvePick, type Usage } from '../shared/models'
+import { isClaude, isAuto, type ModelChoice, modelChoices, type ProviderModel, resolvePick, resolveThinking, type Usage } from '../shared/models'
+import type { Launch } from '../shared/reviewspace'
+import type { InboxConfig } from '../shared/settings'
 
 type PaseoApi = PluginHandlerContext['paseo']
 
@@ -33,3 +35,19 @@ export const modelResolver =
     if (choice === undefined) throw new Error(auto ? noModel : notOffered(wanted))
     return choice.value
   }
+
+// The coordinator of a review workspace: the new agents' model setting if it is one of Claude's, else, on auto, Claude's default with usage left.
+// Undefined when no Claude model is offered, or the setting names a model that is not one: the review is not started on another provider.
+export async function claudeLaunch(api: PaseoApi, c: InboxConfig): Promise<Launch | undefined> {
+  const [choices, usage] = await Promise.all([
+    offeredModels(api),
+    api.providers.listUsage().then(
+      r => Object.fromEntries(r.providers.map(p => [p.providerId, p.windows])) as Usage,
+      () => ({}) as Usage,
+    ),
+  ])
+  const { choice } = resolvePick(c.agentModel, choices, usage, ch => isClaude(ch.provider), ['claude'])
+  if (choice === undefined) return undefined
+  const thinking = isAuto(c.agentModel) ? '' : resolveThinking(c.agentThinking, choice)
+  return { provider: choice.value, ...(thinking ? { thinkingOptionId: thinking } : {}) }
+}

@@ -1,6 +1,7 @@
 import { defineRpc, defineSubscription } from '@getpaseo/plugin'
 import { z } from 'zod'
 import type { Places } from './link'
+import { OUTCOMES, REFUSALS } from './reviewspace'
 import type { InboxConfig } from './settings'
 import type { Actions, Activity, AutoState, Capped, GroupResult, InboxItem, IssueItem, MyPr, Note, PermissionRequest, PostedReview, Settling } from './types'
 
@@ -147,3 +148,23 @@ export const settingsWantSub = defineSubscription({
   event: z.object({ id: z.string(), revision: z.string(), values: z.custom<InboxConfig>() }),
 })
 export const settingsAnswerRpc = defineRpc({ name: 'inbox.settings-answer', input: z.object({ id: z.string(), error: z.string().optional() }), output: z.object({}) })
+
+// A press that opens a review workspace: the PR (`head` is the commit the card showed) and the request as the card words it. The server makes the
+// workspace and its Claude coordinator, or says why it did not; `workspaceId` and `agentId` are what the app opens, `reason` a refusal's cause.
+const reviewStartIn = z.object({
+  repo: z.string().regex(/^[^/\s]+\/[^/\s]+$/),
+  number: z.number().int().positive(),
+  url: z.string().min(1).max(2048),
+  head: z.string().min(1),
+  prompt: z.string().min(1).max(20000),
+})
+const reviewStartOut = z.object({
+  outcome: z.enum(OUTCOMES),
+  workspaceId: z.string().optional(),
+  agentId: z.string().optional(),
+  reason: z.enum(REFUSALS).optional(),
+  message: z.string().optional(),
+})
+export type ReviewStartIn = z.infer<typeof reviewStartIn>
+export type ReviewStartOut = z.infer<typeof reviewStartOut>
+export const reviewStartRpc = defineRpc({ name: 'inbox.review.start', input: reviewStartIn, output: reviewStartOut })

@@ -230,6 +230,8 @@ export type CardButton = {
   name: string
   scope: ButtonScope
   prompt: string
+  // `workspace`: on a review request, the button opens a workspace on the PR with a coordinator that gets the request, instead of filling a prompt.
+  opens?: 'workspace'
   hidden?: boolean
 }
 // A search of my own from actions.json, or a built-in one of the same shape: one section of the Searches tab.
