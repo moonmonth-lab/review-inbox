@@ -63,10 +63,10 @@ export function createReviewSpace(deps: ReviewDeps) {
     return found.find(w => w.head === head) ?? found[0]
   }
 
-  // The live coordinator the key's workspace holds, by the labels it was made with.
+  // The live coordinator the key's workspace holds, by the labels it was made with (an agent whose snapshot names no workspace counts by its labels).
   async function coordinatorOf(api: ReviewApi, key: string, workspaceId: string): Promise<string | undefined> {
     const { entries } = await api.agents.list({ filter: { labels: { [KEY_LABEL]: key, [ROLE_LABEL]: COORDINATOR } } })
-    return entries.find(({ agent }) => agent.workspaceId === workspaceId && !agent.archivedAt && ALIVE.includes(agent.status))?.agent.id
+    return entries.find(({ agent }) => (agent.workspaceId === undefined || agent.workspaceId === workspaceId) && !agent.archivedAt && ALIVE.includes(agent.status))?.agent.id
   }
 
   // The folders the repository could be worked in: the one repoPaths names, else the main checkouts of the workspaces that hold it.
