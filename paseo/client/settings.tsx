@@ -162,6 +162,9 @@ function Settings({ theme, host, layout }: Pick<PluginSurfaceProps, 'theme' | 'h
         <SettingsCard>
           <SettingsSwitch label={t('settings.directActions')} hint={t('settings.directActionsHint')} value={v.directActions} onValueChange={apply('directActions')} />
           {modelRow('agentModel', t('settings.agentModel'), t('settings.agentModelHint'))}
+          <SettingsSelect label={t('settings.reviewOpens')} hint={t('settings.reviewOpensHint')} value={v.reviewOpens}
+            options={[{ value: 'composer', label: t('settings.reviewOpensComposer') }, { value: 'workspace', label: t('settings.reviewOpensWorkspace') }]}
+            onValueChange={apply('reviewOpens')} />
           <SkillsRow c={c} compact={layout.compact} value={v.skills} onSave={apply('skills')} />
           {/* A folder picked here saves at once and drops a typed draft of the rules, which would otherwise save over it. */}
           <FoldersRow c={c} compact={layout.compact} hostId={host.id} value={v.repoPaths}

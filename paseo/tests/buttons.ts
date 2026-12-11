@@ -70,3 +70,17 @@ test('a review skill stored before the two skill settings were one moves into th
   assert.deepEqual(fromV1({ reviewSkill: 'my-review', skills: 'playbook', motion: 'off' }), { skills: 'playbook', motion: 'off' })
   assert.equal(inboxSettings.schema.parse(fromV1({ reviewSkill: 'my-review', motion: 'off' })).skills, 'my-review')
 })
+
+test('a button of mine that says opens workspace keeps that, a hidden one stays hidden with it dropped, and any other value is not a way to open a workspace', () => {
+  const own = parseActions(JSON.stringify({ buttons: [
+    { id: 'ws', name: 'Review in a workspace', scope: 'review', prompt: 'Review {{.PrUrl}}.', opens: 'workspace' },
+    { id: 'plain', name: 'Plain', scope: 'review', prompt: 'Look at {{.PrUrl}}.' },
+    { id: 'typo', name: 'Typo', scope: 'review', prompt: 'Look at {{.PrUrl}}.', opens: 'workspce' },
+    { id: 'draft-approval', scope: 'review', hidden: true, opens: 'workspace' },
+  ] }))
+  assert.deepEqual(own.errors, [])
+  assert.deepEqual(own.buttons.map(b => [b.id, b.opens]), [['ws', 'workspace'], ['plain', undefined], ['typo', undefined], ['draft-approval', undefined]])
+  assert.equal('opens' in own.buttons[1]!, false)
+  assert.deepEqual(cardButtons(m, own, 'review').map(b => b.name), ['Summarize risks', 'Explain this diff', 'Review in a workspace', 'Plain', 'Typo'])
+  assert.equal(cardButtons(m, own, 'review').find(b => b.id === 'ws')?.opens, 'workspace')
+})
