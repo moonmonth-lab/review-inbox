@@ -1,7 +1,7 @@
 import { defineRpc, defineSubscription } from '@getpaseo/plugin'
 import { z } from 'zod'
 import type { Places } from './link'
-import { OUTCOMES, REFUSALS } from './reviewspace'
+import { FINDS, OUTCOMES, REFUSALS } from './reviewspace'
 import type { InboxConfig } from './settings'
 import type { Actions, Activity, AutoState, Capped, GroupResult, InboxItem, IssueItem, MyPr, Note, PermissionRequest, PostedReview, Settling } from './types'
 
@@ -168,3 +168,11 @@ const reviewStartOut = z.object({
 export type ReviewStartIn = z.infer<typeof reviewStartIn>
 export type ReviewStartOut = z.infer<typeof reviewStartOut>
 export const reviewStartRpc = defineRpc({ name: 'inbox.review.start', input: reviewStartIn, output: reviewStartOut })
+
+// What a press left, read and nothing else: asked once after an answer to a press got lost, never to make anything. `creating` is a run in
+// progress; `no-coordinator` a workspace with no live coordinator in it; `opened` the coordinator to show.
+const reviewFindIn = z.object({ repo: reviewStartIn.shape.repo, number: reviewStartIn.shape.number, head: reviewStartIn.shape.head })
+const reviewFindOut = z.object({ kind: z.enum(FINDS), workspaceId: z.string().optional(), agentId: z.string().optional() })
+export type ReviewFindIn = z.infer<typeof reviewFindIn>
+export type ReviewFindOut = z.infer<typeof reviewFindOut>
+export const reviewFindRpc = defineRpc({ name: 'inbox.review.find', input: reviewFindIn, output: reviewFindOut })

@@ -3,7 +3,8 @@
 
 // How a press can end. A refusal names why, for the app to say in its own words.
 export const OUTCOMES = ['created', 'opened', 'added', 'stale', 'refused', 'agent-failed', 'failed'] as const
-export const REFUSALS = ['no-folder', 'no-project', 'many-projects', 'no-claude', 'other-repo'] as const
+export const FINDS = ['creating', 'opened', 'no-coordinator', 'none'] as const
+export const REFUSALS = ['no-folder', 'no-project', 'many-projects', 'no-claude', 'other-repo', 'gh-failed'] as const
 export type ReviewOutcome = (typeof OUTCOMES)[number]
 export type Refusal = (typeof REFUSALS)[number]
 

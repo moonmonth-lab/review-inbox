@@ -17,6 +17,9 @@ export type ReviewApi = PluginHandlerContext['paseo']
 // A press on a review card: the PR and the head the card showed, and the request as the card words it.
 export type ReviewIn = { repo: string; number: number; url: string; head: string; prompt: string }
 export type ReviewOut = { outcome: ReviewOutcome; workspaceId?: string; agentId?: string; reason?: Refusal; message?: string }
+// A read of what a press left: nothing changes. `creating` is a run for the key in progress now.
+export type ReviewFind = { repo: string; number: number; head: string }
+export type FindOut = { kind: 'creating' | 'none' } | { kind: 'no-coordinator'; workspaceId: string } | { kind: 'opened'; workspaceId: string; agentId: string }
 
 export type ReviewDeps = {
   config: () => Promise<InboxConfig>
@@ -28,7 +31,7 @@ export type ReviewDeps = {
   // The coordinator's model, or undefined when none of Claude's is offered.
   launch: (api: ReviewApi, config: InboxConfig) => Promise<Launch | undefined>
   // The GitHub repository the project's folder stands for to gh, which is where the daemon looks a PR number up.
-  defaultRepo: (folder: string) => Promise<string | undefined>
+  defaultRepo: (folder: string) => Promise<{ repo: string } | { error: string }>
   // Whether a workspace folder's checkout is at or past a commit; undefined when it cannot tell.
   covers: (dir: string, head: string) => Promise<boolean | undefined>
   workspaceId: () => string
@@ -81,13 +84,23 @@ export function createReviewSpace(deps: ReviewDeps) {
     return entries.find(({ agent }) => (agent.workspaceId === undefined || agent.workspaceId === workspaceId) && !agent.archivedAt && ALIVE.includes(agent.status))?.agent
   }
 
-  // The daemon calls an agent created once it is registered, even when its first request did not start; that shows on the agent, which then
-  // has no user message or an error. Nothing is sent again: the person opens it and decides.
-  async function startedOk(api: ReviewApi, key: string, workspaceId: string, agentId: string): Promise<string | undefined> {
-    const agent = await coordinatorOf(api, key, workspaceId).catch(() => undefined)
-    if (agent === undefined || agent.id !== agentId) return undefined
-    if (agent.status === 'error') return agent.lastError ?? 'the coordinator stopped with an error'
-    return agent.lastUserMessageAt === null ? (agent.lastError ?? 'the first request did not start') : undefined
+  // What the daemon holds for a key now, read and nothing else: its live workspace and, in it, a live coordinator. The one judgment `find` and a
+  // failed press share, so what a press reports after a throw is what the next ask sees.
+  async function settled(api: ReviewApi, key: string, head: string): Promise<FindOut> {
+    const found = await findLive(api, key, head)
+    if (found === undefined) return { kind: 'none' }
+    const agent = await coordinatorOf(api, key, found.id)
+    return agent === undefined ? { kind: 'no-coordinator', workspaceId: found.id } : { kind: 'opened', workspaceId: found.id, agentId: agent.id }
+  }
+
+  // A press whose daemon call threw: the answer is what the daemon holds now, with the error to say. A workspace stays when its coordinator
+  // failed; a coordinator that registered is opened. Nothing is made or sent again here.
+  async function afterThrow(api: ReviewApi, key: string, head: string, error: unknown): Promise<ReviewOut> {
+    const text = message(error)
+    const now = await settled(api, key, head).catch((): FindOut => ({ kind: 'none' }))
+    if (now.kind === 'opened') return { outcome: 'opened', workspaceId: now.workspaceId, agentId: now.agentId, message: text }
+    if (now.kind === 'no-coordinator') return { outcome: 'agent-failed', workspaceId: now.workspaceId, message: text }
+    return { outcome: 'failed', message: text }
   }
 
   // The folders the repository could be worked in: the one repoPaths names, else the main checkouts of the workspaces that hold it.
@@ -103,7 +116,8 @@ export function createReviewSpace(deps: ReviewDeps) {
 
   const agentOf = (workspaceId: string, launch: Launch, input: ReviewIn, key: string) => ({
     agentId: deps.uuid(),
-    config: { provider: launch.provider, ...(launch.thinkingOptionId ? { thinkingOptionId: launch.thinkingOptionId } : {}), ...(launch.modeId ? { modeId: launch.modeId } : {}) },
+    // No modeId: in a plan or default mode the coordinator would wait for approval at its first tool run; left out, Claude's own auto applies.
+    config: { provider: launch.provider, ...(launch.thinkingOptionId ? { thinkingOptionId: launch.thinkingOptionId } : {}) },
     labels: { [KEY_LABEL]: key, [ROLE_LABEL]: COORDINATOR },
     prompt: withWorkspaceLine(input.prompt, workspaceId, input.url),
   })
@@ -123,11 +137,9 @@ export function createReviewSpace(deps: ReviewDeps) {
       const agent = agentOf(plan.workspaceId, launch, input, key)
       try {
         await api.workspaces.ref(plan.workspaceId).agents.create(agent)
-        const unstarted = await startedOk(api, key, plan.workspaceId, agent.agentId)
-        if (unstarted !== undefined) return { outcome: 'agent-failed', workspaceId: plan.workspaceId, message: unstarted }
         return { outcome: 'added', workspaceId: plan.workspaceId, agentId: agent.agentId }
       } catch (error) {
-        return { outcome: 'agent-failed', workspaceId: plan.workspaceId, message: message(error) }
+        return afterThrow(api, key, input.head, error)
       }
     }
 
@@ -137,7 +149,9 @@ export function createReviewSpace(deps: ReviewDeps) {
     if (picked.kind === 'refused') return { outcome: 'refused', reason: picked.reason }
     // The daemon looks the PR number up in the repository gh takes for the project's folder, not in the card's: it has to be the same one.
     const root = git.find(p => p.projectId === picked.projectId)!.projectRootPath
-    if ((await deps.defaultRepo(root))?.toLowerCase() !== input.repo.toLowerCase()) return { outcome: 'refused', reason: 'other-repo' }
+    const theirs = await deps.defaultRepo(root)
+    if ('error' in theirs) return { outcome: 'refused', reason: 'gh-failed', message: theirs.error }
+    if (theirs.repo.toLowerCase() !== input.repo.toLowerCase()) return { outcome: 'refused', reason: 'other-repo' }
     const launch = await deps.launch(api, c)
     if (launch === undefined) return { outcome: 'refused', reason: 'no-claude' }
     const workspaceId = deps.workspaceId()
@@ -152,17 +166,14 @@ export function createReviewSpace(deps: ReviewDeps) {
         source: { kind: 'worktree', projectId: picked.projectId, action: 'checkout', checkoutSource: { kind: 'change_request', number: input.number } },
         agent: { ...agent, cwd: root },
       })
-      const unstarted = await startedOk(api, key, workspaceId, agent.agentId)
-      if (unstarted !== undefined) return { outcome: 'agent-failed', workspaceId, message: unstarted }
       return { outcome: 'created', workspaceId, agentId: agent.agentId }
     } catch (error) {
-      // The workspace may have been made before the agent step failed: it stays, and the next press adds a coordinator to it.
-      const made = await findLive(api, key, input.head).catch(() => undefined)
-      return made?.id === workspaceId ? { outcome: 'agent-failed', workspaceId, message: message(error) } : { outcome: 'failed', message: message(error) }
+      return afterThrow(api, key, input.head, error)
     }
   }
 
-  return (api: ReviewApi, input: ReviewIn): Promise<ReviewOut> => {
+  // A press: the only way a workspace or a coordinator is made or sent to. Presses for one key share one run.
+  const start = (api: ReviewApi, input: ReviewIn): Promise<ReviewOut> => {
     const key = reviewKey(input.repo, input.number)
     const going = running.get(key)
     if (going) return going
@@ -172,4 +183,12 @@ export function createReviewSpace(deps: ReviewDeps) {
     running.set(key, mine)
     return mine
   }
+
+  // The app asks this after an answer got lost (a timeout, a dropped connection), where asking `start` again would be a press nobody made.
+  const find = async (api: ReviewApi, input: ReviewFind): Promise<FindOut> => {
+    const key = reviewKey(input.repo, input.number)
+    return running.has(key) ? { kind: 'creating' } : settled(api, key, input.head)
+  }
+
+  return { start, find }
 }

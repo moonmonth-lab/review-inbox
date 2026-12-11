@@ -27,7 +27,7 @@ import { autoStates, inboxFacts, startedToday } from './shared/autoreview'
 import { MESSAGES } from './shared/i18n'
 import { parseActions } from './shared/actions'
 import { searchGroups } from './shared/searches'
-import { autoCheckRpc, autoRpc, autoSetupRpc, buttonsRpc, directRpc, hideRpc, inboxRpc, noteRpc, permissionRpc, placesRpc, refreshRpc, reviewStartRpc, seenRpc, settingsAnswerRpc, settingsWantSub, skillsRpc, threadRpc, accountsRpc, orgsRpc } from './shared/rpc'
+import { autoCheckRpc, autoRpc, autoSetupRpc, buttonsRpc, directRpc, hideRpc, inboxRpc, noteRpc, permissionRpc, placesRpc, refreshRpc, reviewFindRpc, reviewStartRpc, seenRpc, settingsAnswerRpc, settingsWantSub, skillsRpc, threadRpc, accountsRpc, orgsRpc } from './shared/rpc'
 import { repoFolders } from './shared/sessions'
 import { DEFAULT_CONFIG, type InboxConfig, inboxSettings } from './shared/settings'
 import { learnedStyle } from './shared/style'
@@ -163,7 +163,8 @@ export default function contribute(server: PluginServerContext) {
   // A review button that opens a workspace: the one place a review's workspace and coordinator are made, for the folders repoPaths names or the
   // workspaces' remotes show.
   const reviewSpace = createReviewSpace(realDeps({ config, places, launch: claudeLaunch }))
-  server.handle(reviewStartRpc, async (input, { paseo }) => (keep(paseo), reviewSpace(paseo, input)))
+  server.handle(reviewStartRpc, async (input, { paseo }) => (keep(paseo), reviewSpace.start(paseo, input)))
+  server.handle(reviewFindRpc, async (input, { paseo }) => (keep(paseo), reviewSpace.find(paseo, input)))
   server.handle(skillsRpc, async () => ({ skills: await listSkills() }))
   // shortcut: gh exits non-zero when any of its accounts fails, which lists none here and leaves the account as a text field; read stdout too if that shows.
   // A suggestion only: an account that cannot list its organizations suggests none.

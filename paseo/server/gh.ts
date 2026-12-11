@@ -43,12 +43,15 @@ export const ghEnv = async (run: Gh, githubUser: string): Promise<Record<string,
 export const git = (cwd: string, args: string[], env?: Record<string, string>) => execCommand('git', ['-C', cwd, ...args], { timeout: TIMEOUT_MS, ...(env ? { env: { ...process.env, ...env } } : {}) }).then(() => true, () => false)
 
 // The GitHub repository gh takes as the folder's own, as the daemon reads it to find a PR by its number (gh repo view in the project's root),
-// as owner/name; undefined when gh cannot say.
-export const defaultRepo = (cwd: string) =>
-  execCommand('gh', ['repo', 'view', '--json', 'owner,name'], { cwd, timeout: TIMEOUT_MS }).then(out => {
-    const view = JSON.parse(out.stdout) as { owner?: { login?: string }; name?: string }
-    return view.owner?.login && view.name ? `${view.owner.login}/${view.name}` : undefined
-  }, () => undefined)
+// as owner/name; or why gh could not say, which is not the same as another repository.
+export const defaultRepo = (cwd: string): Promise<{ repo: string } | { error: string }> =>
+  execCommand('gh', ['repo', 'view', '--json', 'owner,name'], { cwd, timeout: TIMEOUT_MS }).then(
+    out => {
+      const view = JSON.parse(out.stdout) as { owner?: { login?: string }; name?: string }
+      return view.owner?.login && view.name ? { repo: `${view.owner.login}/${view.name}` } : { error: 'gh repo view named no repository' }
+    },
+    (error: Error & { code?: string; stderr?: string }) => ({ error: error.code === 'ENOENT' ? GH_MISSING : (error.stderr ?? error.message).trim().split('\n')[0] || 'gh repo view failed' }),
+  )
 
 // Whether the checkout in `dir` is at or past `head`: true when its HEAD is that commit or holds it; false when it does not; undefined when
 // the commit is not known there, so the caller falls back on what was recorded.

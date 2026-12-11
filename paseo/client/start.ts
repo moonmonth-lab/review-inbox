@@ -3,8 +3,8 @@ import { useToast } from '@getpaseo/plugin/client/ui'
 import { useMutation } from '@tanstack/react-query'
 import { useContext } from 'react'
 import { reviewKey } from '../shared/reviewspace'
-import type { ReviewStartIn, ReviewStartOut } from '../shared/rpc'
-import { reviewStartRpc } from '../shared/rpc'
+import type { ReviewFindOut, ReviewStartIn, ReviewStartOut } from '../shared/rpc'
+import { reviewFindRpc, reviewStartRpc } from '../shared/rpc'
 import { OpenerContext } from './fill'
 import { useMessages } from './messages'
 
@@ -12,21 +12,23 @@ import { useMessages } from './messages'
 // this one hook: the server is the one place the workspace is made, and the app only opens what it answers with. Without a way to open
 // an agent or a workspace the app shows nothing for the answer to go to, so the button is not offered (`available`).
 // The refusals' words, by the key each has in the plugin's own translations.
-const REFUSED = { 'no-folder': 'noFolder', 'no-project': 'noProject', 'many-projects': 'manyProjects', 'no-claude': 'noClaude', 'other-repo': 'otherRepo' } as const
+const REFUSED = { 'no-folder': 'noFolder', 'no-project': 'noProject', 'many-projects': 'manyProjects', 'no-claude': 'noClaude', 'other-repo': 'otherRepo', 'gh-failed': 'ghFailed' } as const
 
 export function useStartReview() {
   const { t } = useMessages()
   const toast = useToast()
   const start = useRpc(reviewStartRpc)
+  const find = useRpc(reviewFindRpc)
   const opener = useContext(OpenerContext)
-  const say = (out: ReviewStartOut, input: ReviewStartIn) => {
+  const say = (out: ReviewStartOut, repo: string) => {
     const { workspaceId, agentId } = out
-    const repo = input.repo
     switch (out.outcome) {
       case 'created':
       case 'opened':
       case 'added':
-        return agentId === undefined ? undefined : opener?.show(agentId)
+        if (agentId !== undefined) opener?.show(agentId)
+        // An `opened` with a message is a press whose daemon call threw after its coordinator registered: shown, with the error.
+        return out.message === undefined ? undefined : toast.show(t('review.openedFailed', { message: out.message }))
       case 'stale':
         if (workspaceId !== undefined) opener?.showWorkspace(workspaceId)
         return toast.show(t('review.stale'))
@@ -34,23 +36,36 @@ export function useStartReview() {
         if (workspaceId !== undefined) opener?.showWorkspace(workspaceId)
         return toast.show(t('review.agentFailed', { message: out.message ?? '' }))
       case 'refused':
-        return toast.show(t(`review.refused.${REFUSED[out.reason ?? 'no-folder']}`, { repo }))
+        return toast.show(t(`review.refused.${REFUSED[out.reason ?? 'no-folder']}`, { repo, message: out.message ?? '' }))
       case 'failed':
         return toast.show(t('review.failed', { message: out.message ?? '' }))
     }
   }
+  // After an answer got lost: what the press left, read once. Nothing is made or sent from here.
+  const sayFound = (out: ReviewFindOut) => {
+    switch (out.kind) {
+      case 'creating':
+        return toast.show(t('review.creating'))
+      case 'opened':
+        return out.agentId === undefined ? undefined : opener?.show(out.agentId)
+      case 'no-coordinator':
+        if (out.workspaceId !== undefined) opener?.showWorkspace(out.workspaceId)
+        return toast.show(t('review.noCoordinator'))
+      case 'none':
+        return toast.show(t('review.none'))
+    }
+  }
   const mutation = useMutation({
-    // Making a workspace can outlast the app's wait for an answer (a repository's setup runs with it). The server keeps going and answers a
-    // second ask for the same PR with the same run, or with what it made, so the app says so and asks once more instead of reporting a failure.
+    // The server answers a known failure as an answer, so a call that throws here got no answer (a timeout while a repository's setup runs,
+    // a dropped connection): what it did is unknown, and the app reads what is there instead of pressing again.
     mutationFn: async (input: ReviewStartIn) => {
       try {
-        return await start(input)
+        return { kind: 'start' as const, out: await start(input) }
       } catch {
-        toast.show(t('review.slow'))
-        return start(input)
+        return { kind: 'found' as const, out: await find({ repo: input.repo, number: input.number, head: input.head }) }
       }
     },
-    onSuccess: (out, input) => say(out, input),
+    onSuccess: (result, input) => (result.kind === 'start' ? say(result.out, input.repo) : sayFound(result.out)),
     onError: error => toast.show(t('review.failed', { message: error instanceof Error ? error.message : String(error) })),
   })
   return {
