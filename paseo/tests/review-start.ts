@@ -5,12 +5,12 @@ import type { Places } from '../shared/link'
 import { DEFAULT_CONFIG, type InboxConfig } from '../shared/settings'
 
 type Ws = { id: string; metadata?: Record<string, unknown> | null; archivingAt: string | null; workspaceDirectory: string; projectRootPath: string; createdAt?: string }
-type Ag = { id: string; status: string; archivedAt: string | null; workspaceId?: string; labels: Record<string, string> }
+type Ag = { id: string; status: string; archivedAt: string | null; workspaceId?: string; labels: Record<string, string>; lastUserMessageAt?: string | null; lastError?: string }
 // The numbers of the key a card has, its workspace's head and the project folders: one project, /code/web.
 const KEY = 'acme/web#5'
 const input: ReviewIn = { repo: 'acme/web', number: 5, url: 'https://github.com/acme/web/pull/5', head: 'h1', prompt: 'Review https://github.com/acme/web/pull/5\n' }
 // Paseo as the plugin sees it: workspaces and agents it holds, and what each call was given. `gate` holds workspace creation until released.
-function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: string; projectRootPath: string; projectKind: string }[]; places?: Places; launch?: boolean; real?: (p: string) => string } = {}) {
+function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: string; projectRootPath: string; projectKind: string }[]; places?: Places; launch?: boolean | { provider: string; modeId?: string }; real?: (p: string) => string; defaultRepo?: string | null; covers?: (dir: string, head: string) => boolean | undefined } = {}) {
   const state = {
     workspaces: [] as Ws[],
     agents: [] as Ag[],
@@ -20,6 +20,7 @@ function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: st
     failCreate: undefined as string | undefined,
     failAgent: undefined as string | undefined,
     failAdd: undefined as string | undefined,
+    noStart: false,
     gate: undefined as Promise<void> | undefined,
   }
   const api = {
@@ -32,7 +33,7 @@ function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: st
         if (state.failCreate) throw new Error(state.failCreate)
         state.workspaces.push({ id: o.workspaceId, metadata: o.metadata, archivingAt: null, workspaceDirectory: `/wt/${o.workspaceId}`, projectRootPath: '/code/web' })
         if (state.failAgent) throw new Error(state.failAgent)
-        state.agents.push({ id: o.agent.agentId, status: 'running', archivedAt: null, workspaceId: o.workspaceId, labels: o.agent.labels })
+        state.agents.push({ id: o.agent.agentId, status: 'running', archivedAt: null, workspaceId: o.workspaceId, labels: o.agent.labels, lastUserMessageAt: state.noStart ? null : '2026-12-11T00:00:00Z' })
         return {}
       },
       ref: (id: string) => ({
@@ -40,7 +41,7 @@ function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: st
           create: async (o: Record<string, any>) => {
             state.adds.push({ workspaceId: id, ...o })
             if (state.failAdd) throw new Error(state.failAdd)
-            state.agents.push({ id: o.agentId, status: 'running', archivedAt: null, workspaceId: id, labels: o.labels })
+            state.agents.push({ id: o.agentId, status: 'running', archivedAt: null, workspaceId: id, labels: o.labels, lastUserMessageAt: state.noStart ? null : '2026-12-11T00:00:00Z' })
             return {}
           },
         },
@@ -59,7 +60,9 @@ function world(over: { config?: Partial<InboxConfig>; projects?: { projectId: st
     home: '/home/me',
     exists: () => true,
     real: async p => over.real?.(p) ?? p,
-    launch: async () => (over.launch === false ? undefined : { provider: 'claude/claude-opus-5-5' }),
+    launch: async () => (over.launch === false ? undefined : typeof over.launch === 'object' ? over.launch : { provider: 'claude/claude-opus-5-5' }),
+    defaultRepo: async () => (over.defaultRepo === undefined ? 'acme/web' : (over.defaultRepo ?? undefined)),
+    covers: async (dir, head) => over.covers?.(dir, head),
     workspaceId: () => `wks_${String(++n).padStart(16, '0')}`,
     uuid: () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`,
   })
@@ -234,4 +237,41 @@ test("another PR's workspace is not this PR's: the key is the repository and num
   const w = world()
   w.state.workspaces.push({ ...live('wks_a', 'h1'), metadata: { reviewInbox: { key: 'acme/web#6', url: 'u', head: 'h1' } } })
   assert.equal((await w.start()).outcome, 'created')
+})
+
+test("the checkout comes from the card's repository: a project folder whose default GitHub repository is another one, or is not known, makes nothing", async () => {
+  const other = world({ defaultRepo: 'up/web' })
+  assert.deepEqual(await other.start(), { outcome: 'refused', reason: 'other-repo' })
+  assert.equal(other.state.creates.length, 0)
+  const unknown = world({ defaultRepo: null })
+  assert.deepEqual(await unknown.start(), { outcome: 'refused', reason: 'other-repo' })
+  assert.equal(unknown.state.creates.length, 0)
+  assert.equal((await world({ defaultRepo: 'ACME/Web' }).start()).outcome, 'created')
+})
+
+test('a workspace is stale by what its folder has checked out: a checkout that holds the card head is current whatever the metadata says, one that does not is stale', async () => {
+  const ahead = world({ covers: () => true })
+  ahead.state.workspaces.push(live('wks_a', 'older'))
+  ahead.state.agents.push(coordinator('a1', 'wks_a'))
+  assert.equal((await ahead.start()).outcome, 'opened')
+  const behind = world({ covers: () => false })
+  behind.state.workspaces.push(live('wks_a', 'h1'))
+  assert.deepEqual(await behind.start(), { outcome: 'stale', workspaceId: 'wks_a' })
+})
+
+test('a coordinator that registered but whose first request did not start is reported, and the press after it only opens it', async () => {
+  const w = world()
+  w.state.noStart = true
+  const out = await w.start()
+  assert.equal(out.outcome, 'agent-failed')
+  assert.equal(out.workspaceId, w.state.creates[0]!.workspaceId)
+  const again = await w.start()
+  assert.equal(again.outcome, 'opened')
+  assert.equal(w.state.adds.length, 0)
+})
+
+test("the coordinator starts in the mode of the model choice, as the filled path's agent does", async () => {
+  const w = world({ launch: { provider: 'claude/claude-opus-5-5', modeId: 'bypassPermissions' } })
+  await w.start()
+  assert.deepEqual(w.state.creates[0]!.agent.config, { provider: 'claude/claude-opus-5-5', modeId: 'bypassPermissions' })
 })

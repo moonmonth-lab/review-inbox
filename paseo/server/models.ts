@@ -1,5 +1,5 @@
 import type { PluginHandlerContext } from '@getpaseo/plugin/server'
-import { isClaude, isAuto, type ModelChoice, modelChoices, type ProviderModel, resolvePick, resolveThinking, type Usage } from '../shared/models'
+import { isClaude, isAuto, launchFor, type ModelChoice, modelChoices, type ProviderModel, resolvePick, resolveThinking, type Usage } from '../shared/models'
 import type { Launch } from '../shared/reviewspace'
 import type { InboxConfig } from '../shared/settings'
 
@@ -36,18 +36,22 @@ export const modelResolver =
     return choice.value
   }
 
-// The coordinator of a review workspace: the new agents' model setting if it is one of Claude's, else, on auto, Claude's default with usage left.
-// Undefined when no Claude model is offered, or the setting names a model that is not one: the review is not started on another provider.
+// The coordinator of a review workspace, started as the filled path's agent is (launchFor): on a Claude model setting, that model; on auto, my
+// latest agent's model, thinking level and mode when it is a Claude agent on a model still offered, else Claude's default with usage left.
+// Undefined when no Claude model is offered, or the setting names one that is not: the review is not started on another provider.
 export async function claudeLaunch(api: PaseoApi, c: InboxConfig): Promise<Launch | undefined> {
-  const [choices, usage] = await Promise.all([
+  const [choices, usage, latest] = await Promise.all([
     offeredModels(api),
     api.providers.listUsage().then(
       r => Object.fromEntries(r.providers.map(p => [p.providerId, p.windows])) as Usage,
       () => ({}) as Usage,
     ),
+    isAuto(c.agentModel) ? api.agents.list({ sort: [{ key: 'updated_at', direction: 'desc' }], page: { limit: 1 } }).then(r => r.entries[0]?.agent, () => undefined) : undefined,
   ])
   const { choice } = resolvePick(c.agentModel, choices, usage, ch => isClaude(ch.provider), ['claude'])
   if (choice === undefined) return undefined
-  const thinking = isAuto(c.agentModel) ? '' : resolveThinking(c.agentThinking, choice)
-  return { provider: choice.value, ...(thinking ? { thinkingOptionId: thinking } : {}) }
+  const follows = latest && isClaude(latest.provider) && latest.model && choices.some(ch => ch.value === `${latest.provider}/${latest.model}`) ? latest : undefined
+  const launch = launchFor({ model: c.agentModel, thinking: c.agentThinking }, follows, choice.value)
+  const thinking = isAuto(c.agentModel) ? launch.thinkingOptionId : resolveThinking(c.agentThinking, choice)
+  return { provider: launch.provider, ...(thinking ? { thinkingOptionId: thinking } : {}), ...(launch.modeId ? { modeId: launch.modeId } : {}) }
 }

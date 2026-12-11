@@ -12,7 +12,7 @@ import { useMessages } from './messages'
 // this one hook: the server is the one place the workspace is made, and the app only opens what it answers with. Without a way to open
 // an agent or a workspace the app shows nothing for the answer to go to, so the button is not offered (`available`).
 // The refusals' words, by the key each has in the plugin's own translations.
-const REFUSED = { 'no-folder': 'noFolder', 'no-project': 'noProject', 'many-projects': 'manyProjects', 'no-claude': 'noClaude' } as const
+const REFUSED = { 'no-folder': 'noFolder', 'no-project': 'noProject', 'many-projects': 'manyProjects', 'no-claude': 'noClaude', 'other-repo': 'otherRepo' } as const
 
 export function useStartReview() {
   const { t } = useMessages()
@@ -40,7 +40,16 @@ export function useStartReview() {
     }
   }
   const mutation = useMutation({
-    mutationFn: (input: ReviewStartIn) => start(input),
+    // Making a workspace can outlast the app's wait for an answer (a repository's setup runs with it). The server keeps going and answers a
+    // second ask for the same PR with the same run, or with what it made, so the app says so and asks once more instead of reporting a failure.
+    mutationFn: async (input: ReviewStartIn) => {
+      try {
+        return await start(input)
+      } catch {
+        toast.show(t('review.slow'))
+        return start(input)
+      }
+    },
     onSuccess: (out, input) => say(out, input),
     onError: error => toast.show(t('review.failed', { message: error instanceof Error ? error.message : String(error) })),
   })

@@ -3,7 +3,7 @@
 
 // How a press can end. A refusal names why, for the app to say in its own words.
 export const OUTCOMES = ['created', 'opened', 'added', 'stale', 'refused', 'agent-failed', 'failed'] as const
-export const REFUSALS = ['no-folder', 'no-project', 'many-projects', 'no-claude'] as const
+export const REFUSALS = ['no-folder', 'no-project', 'many-projects', 'no-claude', 'other-repo'] as const
 export type ReviewOutcome = (typeof OUTCOMES)[number]
 export type Refusal = (typeof REFUSALS)[number]
 
@@ -17,7 +17,7 @@ export const META_KEY = 'reviewInbox'
 export const reviewKey = (repo: string, number: number) => `${repo.toLowerCase()}#${number}`
 
 // The coordinator's model as Paseo takes it: `provider/model` and a thinking level its model offers.
-export type Launch = { provider: string; thinkingOptionId?: string }
+export type Launch = { provider: string; thinkingOptionId?: string; modeId?: string }
 
 // What is there for a key now: its live workspace, the head the review was started on, and its coordinator when one lives.
 export type SpaceFacts = { workspaceId: string; head?: string; coordinatorId?: string }
